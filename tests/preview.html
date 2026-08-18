@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>dsh-viz-echarts preview harness</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 24px;
+        background: #f6f7f9;
+      }
+      .frame {
+        margin: 8px 0 24px;
+        padding: 4px 8px 8px;
+        max-width: 640px;
+        border: 1px solid #e3e6ea;
+        border-radius: 8px;
+        background: #fff;
+      }
+      .host {
+        width: 100%;
+        height: 300px;
+      }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "echarts/core": "../node_modules/echarts/core.js",
+          "echarts/charts": "../node_modules/echarts/charts.js",
+          "echarts/components": "../node_modules/echarts/components.js",
+          "echarts/renderers": "../node_modules/echarts/renderers.js",
+          "zrender/": "../node_modules/zrender/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <h1>dsh-viz-echarts 渲染预览（离线 harness，需通过 HTTP 服务打开）</h1>
+    <div id="root"></div>
+    <script type="module">
+      import { createVizChart } from "../lib/types/client/chart.js";
+
+      const specs = [
+        {
+          kind: "bar",
+          title: "季度营收对比（分组柱）",
+          labels: ["Q1", "Q2", "Q3", "Q4"],
+          series: [
+            { name: "2025", data: [3.2, 4.1, 5.0, 6.3] },
+            { name: "2026", data: [3.8, 4.6, 5.8, 7.1] },
+          ],
+          unit: "亿",
+        },
+        {
+          kind: "bar",
+          title: "月度能耗分摊（堆叠柱）",
+          labels: ["1月", "2月", "3月", "4月"],
+          series: [
+            { name: "IT 负载", data: [40, 42, 45, 44] },
+            { name: "制冷", data: [20, 24, 28, 30] },
+            { name: "照明及其他", data: [5, 5, 6, 6] },
+          ],
+          unit: "MWh",
+          stacked: true,
+        },
+        {
+          kind: "bar",
+          title: "机房功率排名（水平条 + 阈值线）",
+          labels: [
+            "A 栋数据中心",
+            "B 栋数据中心",
+            "C 栋数据中心",
+            "D 栋边缘机房",
+          ],
+          series: [{ name: "功率", data: [320, 280, 410, 190] }],
+          unit: "kW",
+          horizontal: true,
+          thresholds: [{ value: 350, label: "告警阈值" }],
+        },
+        {
+          kind: "line",
+          title: "功率与温度（面积 + 双轴 + 阈值）",
+          labels: ["0时", "4时", "8时", "12时", "16时", "20时"],
+          series: [
+            { name: "功率", data: [300, 280, 350, 420, 400, 330] },
+            {
+              name: "温度",
+              data: [22, 21, 24, 28, 27, 24],
+              axis: "right",
+              color: "#e8a13a",
+            },
+          ],
+          unit: "kW",
+          fill: true,
+          thresholds: [{ value: 400, label: "容量上限" }],
+        },
+        {
+          kind: "line",
+          title: "含空缺的周趋势（null gap）",
+          labels: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+          series: [{ name: "提交数", data: [12, 19, null, 25, 22, null, 9] }],
+        },
+        {
+          kind: "pie",
+          title: "流量来源占比（饼图）",
+          labels: ["直接访问", "搜索引擎", "社交媒体", "外链", "邮件"],
+          series: [{ name: "来源", data: [4200, 3100, 1800, 900, 400] }],
+          unit: "次",
+        },
+        {
+          kind: "pie",
+          title: "本月能耗构成（环形）",
+          labels: ["IT 负载", "制冷", "照明", "其他"],
+          series: [{ name: "能耗", data: [177, 102, 22, 12] }],
+          unit: "MWh",
+          donut: true,
+        },
+        { kind: "gauge", title: "当前 PUE", value: 1.42, min: 1, max: 2 },
+        {
+          kind: "radar",
+          title: "设备健康度画像",
+          labels: ["温度", "振动", "电流", "绝缘", "噪音"],
+          series: [
+            { name: "1 号机", data: [80, 65, 90, 70, 60] },
+            { name: "2 号机", data: [70, 80, 75, 85, 70], color: "#e8a13a" },
+          ],
+        },
+        {
+          kind: "scatter",
+          title: "温度-功耗相关性",
+          xLabel: "温度 ℃",
+          yLabel: "功率 kW",
+          series: [
+            {
+              name: "A 机房",
+              points: [
+                [22, 310],
+                [23, 318],
+                [24, 330],
+                [25, 345],
+                [26, 365],
+                [27, 378],
+                [28, 390],
+              ],
+            },
+            {
+              name: "B 机房",
+              points: [
+                [22, 280],
+                [24, 295],
+                [25, 300],
+                [26, 310],
+                [27, 320],
+                [29, 350],
+              ],
+            },
+          ],
+        },
+        {
+          kind: "heatmap",
+          title: "24h × 7 用能规律",
+          unit: "kWh",
+          xLabels: ["0时", "3时", "6时", "9时", "12时", "15时", "18时", "21时"],
+          yLabels: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+          values: [
+            [120, 90, 180, 320, 420, 400, 380, 260],
+            [110, 85, 175, 310, 430, 405, 370, 250],
+            [100, 80, 170, 300, 410, 390, 360, 240],
+            [115, 88, 178, 315, 425, 398, 375, 255],
+            [118, 92, 182, 325, 435, 410, 385, 262],
+            [60, 55, 70, 90, 110, 105, 95, 80],
+            [55, null, 65, 85, 100, 98, 90, 75],
+          ],
+        },
+      ];
+
+      const root = document.getElementById("root");
+      for (const spec of specs) {
+        const frame = document.createElement("div");
+        frame.className = "frame";
+        const host = document.createElement("div");
+        host.className = "host";
+        frame.appendChild(host);
+        root.appendChild(frame);
+        createVizChart(host, spec);
+      }
+    </script>
+  </body>
+</html>
