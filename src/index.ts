@@ -1,14 +1,13 @@
 /**
- * The model-facing `viz_chart` tool. It validates a declarative chart spec,
- * persists it as a durable `viz/render` session event (so the Web Client
- * conversation node can render it live AND on replay), and returns a compact
- * textual confirmation to the model. Rendering is not this package's concern:
- * the client plugin folds `viz/render` into a keyed Chat node.
- *
- * The tool's parameter surface is flat (the DSL cannot express per-kind
- * conditional requiredness); `parseSpec` narrows the flat arguments into the
- * discriminated VizChartSpec union and `validateSpec` enforces the per-kind
- * cross-field rules.
+ * The model-facing `viz_chart` tool. It validates a declarative chart spec
+ * and returns a compact textual confirmation to the model; rendering is the
+ * client half's concern. The spec itself needs no plugin-owned persistence:
+ * the harness logs the call as a standard `tool/call` event (arguments and
+ * all), and the Web Client owns that call's card through the keyed
+ * `tool.call.toolview` seat, re-deriving the spec from the logged arguments
+ * with the same `parseSpec`/`validateSpec` pair. A session containing charts
+ * therefore replays on ANY harness build — no unknown event types, no
+ * ignorable-marker workaround.
  * @module dsh-viz-echarts
  */
 
@@ -16,64 +15,14 @@ import type { Context } from "@deepseek-ai/cordis";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 // Loads the cordis Context augmentation for ctx.systemPrompt (types only).
 import type {} from "@deepseek-ai/dsh-system-prompt";
-import type {
-  VizChartKind,
-  VizChartSpec,
-  VizRenderEventData,
-  VizSeries,
+import {
+  parseSpec,
+  validateSpec,
+  type VizChartRawArgs,
 } from "./spec.ts";
 
 export const name = "viz";
 export const inject = ["tools", "systemPrompt"];
-
-/**
- * Raw flat tool arguments: the runtime view after schema validation. `data` /
- * point / cell values stay `unknown` here — the DSL cannot express a
- * number|null element, so validateSpec checks them element-by-element.
- */
-interface VizChartRawArgs {
-  readonly kind: VizChartKind;
-  readonly title: string;
-  readonly unit?: string;
-  readonly labels?: readonly string[];
-  readonly series?: readonly {
-    name: string;
-    data: readonly unknown[];
-    color?: string;
-    axis?: "left" | "right";
-  }[];
-  readonly stacked?: boolean;
-  readonly fill?: boolean;
-  readonly horizontal?: boolean;
-  readonly donut?: boolean;
-  readonly thresholds?: readonly {
-    value: number;
-    label?: string;
-    color?: string;
-  }[];
-  readonly value?: number;
-  readonly min?: number;
-  readonly max?: number;
-  readonly pointSeries?: readonly {
-    name: string;
-    points: readonly (readonly number[])[];
-    color?: string;
-  }[];
-  readonly xLabel?: string;
-  readonly yLabel?: string;
-  readonly xLabels?: readonly string[];
-  readonly yLabels?: readonly string[];
-  readonly values?: readonly (readonly unknown[])[];
-}
-
-/** Per-session chart id counters, keyed by the session object identity. */
-const counters = new WeakMap<object, number>();
-
-function nextVizId(sessionKey: object): string {
-  const next = (counters.get(sessionKey) ?? 0) + 1;
-  counters.set(sessionKey, next);
-  return `viz-${next}`;
-}
 
 const SERIES_ITEMS = {
   type: "object",
@@ -159,223 +108,6 @@ Pick a kind and pass the fields it needs:
 - heatmap: intensity matrix over two category axes (e.g. hour-of-day x day-of-week). Fields: xLabels + yLabels + values (rows aligned with yLabels, cells with xLabels; null = no data).
 
 Keep series small (labels <= 64, series <= 8) and prefer a clear title.`;
-
-/**
- * Narrow the flat DSL arguments into the discriminated spec union.
- * Throws on missing per-kind required fields; cross-field value rules are
- * left to {@link validateSpec}.
- */
-function parseSpec(raw: VizChartRawArgs): VizChartSpec {
-  const base = {
-    title: raw.title,
-    ...(raw.unit === undefined ? {} : { unit: raw.unit }),
-  };
-  const series = raw.series as readonly VizSeries[] | undefined;
-  switch (raw.kind) {
-    case "bar":
-    case "line": {
-      if (raw.labels === undefined)
-        throw new Error(`kind=${raw.kind} requires labels`);
-      if (series === undefined)
-        throw new Error(`kind=${raw.kind} requires series`);
-      return {
-        ...base,
-        kind: raw.kind,
-        labels: raw.labels,
-        series,
-        ...(raw.stacked === true ? { stacked: true } : {}),
-        ...(raw.fill === true ? { fill: true } : {}),
-        ...(raw.horizontal === true ? { horizontal: true } : {}),
-        ...(raw.thresholds !== undefined && raw.thresholds.length > 0
-          ? { thresholds: raw.thresholds }
-          : {}),
-      };
-    }
-    case "pie": {
-      if (raw.labels === undefined) throw new Error("kind=pie requires labels");
-      if (series === undefined) throw new Error("kind=pie requires series");
-      return {
-        ...base,
-        kind: "pie",
-        labels: raw.labels,
-        series,
-        ...(raw.donut === true ? { donut: true } : {}),
-      };
-    }
-    case "gauge": {
-      if (raw.value === undefined) throw new Error("kind=gauge requires value");
-      return {
-        ...base,
-        kind: "gauge",
-        value: raw.value,
-        ...(raw.min === undefined ? {} : { min: raw.min }),
-        ...(raw.max === undefined ? {} : { max: raw.max }),
-      };
-    }
-    case "radar": {
-      if (raw.labels === undefined)
-        throw new Error("kind=radar requires labels");
-      if (series === undefined) throw new Error("kind=radar requires series");
-      return {
-        ...base,
-        kind: "radar",
-        labels: raw.labels,
-        series,
-        ...(raw.max === undefined ? {} : { max: raw.max }),
-      };
-    }
-    case "scatter": {
-      if (raw.pointSeries === undefined)
-        throw new Error("kind=scatter requires pointSeries");
-      return {
-        ...base,
-        kind: "scatter",
-        series: raw.pointSeries.map((s) => ({
-          name: s.name,
-          points: s.points.map((p) => [p[0], p[1]] as [number, number]),
-          ...(s.color === undefined ? {} : { color: s.color }),
-        })),
-        ...(raw.xLabel === undefined ? {} : { xLabel: raw.xLabel }),
-        ...(raw.yLabel === undefined ? {} : { yLabel: raw.yLabel }),
-      };
-    }
-    case "heatmap": {
-      if (raw.xLabels === undefined)
-        throw new Error("kind=heatmap requires xLabels");
-      if (raw.yLabels === undefined)
-        throw new Error("kind=heatmap requires yLabels");
-      if (raw.values === undefined)
-        throw new Error("kind=heatmap requires values");
-      return {
-        ...base,
-        kind: "heatmap",
-        xLabels: raw.xLabels,
-        yLabels: raw.yLabels,
-        values: raw.values as readonly (readonly (number | null)[])[],
-      };
-    }
-  }
-}
-
-/** Validate labels + numeric series shared by bar/line/pie/radar. */
-function checkLabeledSeries(
-  spec: {
-    readonly labels: readonly string[];
-    readonly series: readonly VizSeries[];
-  },
-  allowNull: boolean,
-): string | undefined {
-  if (spec.labels.length === 0) return "labels must be non-empty";
-  if (spec.labels.length > 64) return "labels is capped at 64 entries";
-  if (spec.series.length === 0) return "series must be non-empty";
-  if (spec.series.length > 8) return "series is capped at 8 entries";
-  for (const series of spec.series) {
-    if (series.data.length !== spec.labels.length) {
-      return `series "${series.name}" has ${series.data.length} values but labels has ${spec.labels.length}`;
-    }
-    for (const value of series.data) {
-      if (value === null) {
-        if (!allowNull)
-          return `null gaps are line-chart only (series "${series.name}")`;
-      } else if (typeof value !== "number" || !Number.isFinite(value)) {
-        return `series "${series.name}" contains a non-finite or non-number value`;
-      }
-    }
-  }
-  return undefined;
-}
-
-/** Hand-check the cross-field rules the schema DSL cannot express. */
-function validateSpec(spec: VizChartSpec): string | undefined {
-  if (spec.title.trim() === "") return "title must be non-empty";
-  switch (spec.kind) {
-    case "bar":
-    case "line": {
-      const invalid = checkLabeledSeries(spec, spec.kind === "line");
-      if (invalid !== undefined) return invalid;
-      if (spec.kind === "line" && spec.stacked === true)
-        return "stacked is bar-chart only";
-      if (spec.kind === "line" && spec.horizontal === true)
-        return "horizontal is bar-chart only";
-      if (spec.kind === "bar" && spec.fill === true)
-        return "fill is line-chart only";
-      for (const t of spec.thresholds ?? []) {
-        if (!Number.isFinite(t.value))
-          return "threshold value must be a finite number";
-      }
-      return undefined;
-    }
-    case "pie": {
-      const invalid = checkLabeledSeries(spec, false);
-      if (invalid !== undefined) return invalid;
-      if (spec.series.length > 1)
-        return "pie renders one series; pass only the first";
-      const series = spec.series[0];
-      if (
-        series !== undefined &&
-        series.data.some((v) => typeof v === "number" && v < 0)
-      ) {
-        return `pie values must be non-negative (series "${series.name}")`;
-      }
-      return undefined;
-    }
-    case "gauge": {
-      if (!Number.isFinite(spec.value))
-        return "gauge value must be a finite number";
-      const min = spec.min ?? 0;
-      const max = spec.max ?? 100;
-      if (!(min < max)) return "gauge min must be less than max";
-      return undefined;
-    }
-    case "radar": {
-      if (spec.labels.length < 3)
-        return "radar needs at least 3 dimensions (labels)";
-      const invalid = checkLabeledSeries(spec, false);
-      if (invalid !== undefined) return invalid;
-      if (spec.max !== undefined && spec.max <= 0)
-        return "radar max must be positive";
-      return undefined;
-    }
-    case "scatter": {
-      if (spec.series.length === 0) return "pointSeries must be non-empty";
-      if (spec.series.length > 8) return "pointSeries is capped at 8 entries";
-      for (const series of spec.series) {
-        if (series.points.length === 0)
-          return `point series "${series.name}" must be non-empty`;
-        for (const point of series.points) {
-          if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
-            return `point series "${series.name}" contains a non-finite coordinate`;
-          }
-        }
-      }
-      return undefined;
-    }
-    case "heatmap": {
-      if (spec.xLabels.length === 0) return "xLabels must be non-empty";
-      if (spec.xLabels.length > 64) return "xLabels is capped at 64 entries";
-      if (spec.yLabels.length === 0) return "yLabels must be non-empty";
-      if (spec.yLabels.length > 24) return "yLabels is capped at 24 entries";
-      if (spec.values.length !== spec.yLabels.length) {
-        return `values has ${spec.values.length} rows but yLabels has ${spec.yLabels.length}`;
-      }
-      for (let y = 0; y < spec.values.length; y += 1) {
-        const row = spec.values[y];
-        if (row === undefined || row.length !== spec.xLabels.length) {
-          return `values row ${y} must have ${spec.xLabels.length} cells`;
-        }
-        for (const cell of row) {
-          if (
-            cell !== null &&
-            (typeof cell !== "number" || !Number.isFinite(cell))
-          ) {
-            return `values row ${y} contains a non-finite or non-number cell`;
-          }
-        }
-      }
-      return undefined;
-    }
-  }
-}
 
 export function apply(ctx: Context): void {
   ctx.systemPrompt.section({
@@ -493,7 +225,6 @@ export function apply(ctx: Context): void {
           type: "object",
           additionalProperties: false,
           properties: {
-            vizId: { type: "string", required: true },
             kind: { type: "string", required: true },
             title: { type: "string", required: true },
           },
@@ -501,21 +232,20 @@ export function apply(ctx: Context): void {
         render: (_args, value) => [
           {
             type: "text" as const,
-            text: `Chart "${value.title}" (${value.kind}, id ${value.vizId}) rendered in the conversation.`,
+            text: `Chart "${value.title}" (${value.kind}) rendered in the conversation.`,
           },
         ],
-        // The full spec is replayable from the viz/render event; the card meta
-        // carries a compact projection for the tool row itself.
+        // The full spec is replayable from the tool/call arguments; the card
+        // meta carries a compact projection for fallback presentation paths.
         presentationMeta: (args, value) => ({
-          vizId: value.vizId,
-          kind: args.kind,
+          kind: value.kind,
           title: args.title,
           series: (args.series ?? args.pointSeries ?? []).map((s) => s.name),
         }),
       },
       isConcurrencySafe: () => false,
-      execute(args, exec) {
-        let spec: VizChartSpec;
+      execute(args) {
+        let spec;
         try {
           spec = parseSpec(args as VizChartRawArgs);
         } catch (error) {
@@ -526,18 +256,7 @@ export function apply(ctx: Context): void {
         const invalid = validateSpec(spec);
         if (invalid !== undefined)
           throw new Error(`viz_chart: invalid spec — ${invalid}`);
-        if (!exec.agent) {
-          // The chart is a durable per-session artifact; a non-agent caller has
-          // no session log to hold it. Reject rather than silently no-op.
-          throw new Error("viz_chart requires an owning agent session");
-        }
-        const vizId = nextVizId(exec.agent.session);
-        // Engine-resolved location: the assembler derives the chat anchor from
-        // the event's own position in the log, so no turn/step coordinates are
-        // recorded here.
-        const data: VizRenderEventData = { vizId, spec };
-        exec.agent.session.append("viz/render", data);
-        return Promise.resolve({ vizId, kind: spec.kind, title: spec.title });
+        return Promise.resolve({ kind: spec.kind, title: spec.title });
       },
       presentCall: (args) => ({
         card: "generic" as const,
@@ -553,4 +272,4 @@ export function apply(ctx: Context): void {
   );
 }
 
-export type { VizChartSpec, VizRenderEventData, VizSeries } from "./spec.ts";
+export type { VizChartSpec, VizSeries } from "./spec.ts";

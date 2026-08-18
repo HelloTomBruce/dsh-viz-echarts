@@ -1,12 +1,19 @@
 /**
  * The declarative chart vocabulary shared by the `viz_chart` tool (host) and
- * the conversation-node renderer (client). A spec is plain JSON: it crosses
- * the tool boundary, persists in the session log as `viz/render`, and is
- * re-rendered verbatim on replay, so it must stay self-contained — no
- * functions, no references to live state.
+ * the tool-card renderer (client). A spec is plain JSON: it crosses the tool
+ * boundary as the call arguments, persists in the session log inside the
+ * harness-owned `tool/call` event, and is re-rendered verbatim on replay, so
+ * it must stay self-contained — no functions, no references to live state.
+ *
+ * Persistence note: charts ride the standard `tool/call` event (a known type
+ * in every harness build) instead of a plugin-owned session event, so a log
+ * containing charts replays on any harness — with the plugin installed the
+ * call card renders as a chart, without it the card degrades to the generic
+ * tool row. (Pre-0.2 builds emitted a custom `viz/render` event; the client
+ * still folds those for old logs — see `client/index.ts`.)
  *
  * The spec is a discriminated union on `kind`. Evolution is additive only:
- * new kinds and new optional fields keep every previously logged event
+ * new kinds and new optional fields keep every previously logged call
  * replayable.
  */
 /** Supported chart shapes. */
@@ -113,22 +120,54 @@ export interface VizHeatmapSpec extends VizSpecBase {
 }
 /** A complete declarative chart description. */
 export type VizChartSpec = VizBarLineSpec | VizPieSpec | VizGaugeSpec | VizRadarSpec | VizScatterSpec | VizHeatmapSpec;
-/** Durable payload of the `viz/render` session event. */
-export interface VizRenderEventData {
-    /** Producer-owned stable id (viz-<n> per calling session). */
-    readonly vizId: string;
-    /** The chart to render. */
-    readonly spec: VizChartSpec;
+/**
+ * Raw flat tool arguments: the runtime view after schema validation. `data` /
+ * point / cell values stay `unknown` here — the DSL cannot express a
+ * number|null element, so validateSpec checks them element-by-element.
+ */
+export interface VizChartRawArgs {
+    readonly kind: VizChartKind;
+    readonly title: string;
+    readonly unit?: string;
+    readonly labels?: readonly string[];
+    readonly series?: readonly {
+        name: string;
+        data: readonly unknown[];
+        color?: string;
+        axis?: "left" | "right";
+    }[];
+    readonly stacked?: boolean;
+    readonly fill?: boolean;
+    readonly horizontal?: boolean;
+    readonly donut?: boolean;
+    readonly thresholds?: readonly {
+        value: number;
+        label?: string;
+        color?: string;
+    }[];
+    readonly value?: number;
+    readonly min?: number;
+    readonly max?: number;
+    readonly pointSeries?: readonly {
+        name: string;
+        points: readonly (readonly number[])[];
+        color?: string;
+    }[];
+    readonly xLabel?: string;
+    readonly yLabel?: string;
+    readonly xLabels?: readonly string[];
+    readonly yLabels?: readonly string[];
+    readonly values?: readonly (readonly unknown[])[];
 }
-declare module '@deepseek-ai/dsh-session/types' {
-    interface SessionEventMap {
-        /**
-         * Renders one declarative chart as a keyed Chat node.
-         * @mode emit
-         * @param data - stable identity, Turn/Step coordinates, and the full chart spec.
-         */
-        'viz/render': VizRenderEventData;
-    }
-}
+/**
+ * Narrow the flat DSL arguments into the discriminated spec union.
+ * Throws on missing per-kind required fields; cross-field value rules are
+ * left to {@link validateSpec}. Pure and host-free: the host validates at
+ * execute time and the client re-derives the spec from the logged `tool/call`
+ * arguments on the exact same path.
+ */
+export declare function parseSpec(raw: VizChartRawArgs): VizChartSpec;
+/** Hand-check the cross-field rules the schema DSL cannot express. */
+export declare function validateSpec(spec: VizChartSpec): string | undefined;
 export {};
 //# sourceMappingURL=spec.d.ts.map

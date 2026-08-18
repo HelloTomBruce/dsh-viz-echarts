@@ -1,19 +1,18 @@
 /**
- * The model-facing `viz_chart` tool. It validates a declarative chart spec,
- * persists it as a durable `viz/render` session event (so the Web Client
- * conversation node can render it live AND on replay), and returns a compact
- * textual confirmation to the model. Rendering is not this package's concern:
- * the client plugin folds `viz/render` into a keyed Chat node.
- *
- * The tool's parameter surface is flat (the DSL cannot express per-kind
- * conditional requiredness); `parseSpec` narrows the flat arguments into the
- * discriminated VizChartSpec union and `validateSpec` enforces the per-kind
- * cross-field rules.
+ * The model-facing `viz_chart` tool. It validates a declarative chart spec
+ * and returns a compact textual confirmation to the model; rendering is the
+ * client half's concern. The spec itself needs no plugin-owned persistence:
+ * the harness logs the call as a standard `tool/call` event (arguments and
+ * all), and the Web Client owns that call's card through the keyed
+ * `tool.call.toolview` seat, re-deriving the spec from the logged arguments
+ * with the same `parseSpec`/`validateSpec` pair. A session containing charts
+ * therefore replays on ANY harness build — no unknown event types, no
+ * ignorable-marker workaround.
  * @module dsh-viz-echarts
  */
 import type { Context } from "@deepseek-ai/cordis";
 export declare const name = "viz";
 export declare const inject: string[];
 export declare function apply(ctx: Context): void;
-export type { VizChartSpec, VizRenderEventData, VizSeries } from "./spec.ts";
+export type { VizChartSpec, VizSeries } from "./spec.ts";
 //# sourceMappingURL=index.d.ts.map

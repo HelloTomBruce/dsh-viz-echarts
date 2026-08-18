@@ -1,7 +1,7 @@
 {
   "name": "dsh-viz-echarts",
-  "description": "Data visualization for dsh: a viz_chart tool that persists a declarative chart spec into the session log, plus a Web Client conversation node that renders it as a canvas chart (bar/line/pie).",
-  "version": "0.1.0",
+  "description": "Data visualization for dsh: a viz_chart tool whose Web Client tool card renders the call's declarative chart spec as a canvas chart (bar/line/pie/gauge/radar/scatter/heatmap) — no plugin-owned session events, replay-safe on any harness.",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -30,7 +30,8 @@
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-runtime",
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-tool"
       ],
       "platform": "web"
     }
